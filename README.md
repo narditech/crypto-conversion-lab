@@ -4,6 +4,10 @@ A conversion desk API that an AI agent may call as tools — with hard
 guardrails, and an eval suite that proves the agent cannot break the
 business rules.
 
+> **Article series.** A 4-part technical series on this lab is on
+> [narditech.com](https://narditech.com/articles/#crypto-conversion-lab).
+> Start with [Part 1: letting an agent move money safely](https://narditech.com/articles/crypto-conversion-lab-1-agent-moves-money/).
+
 > **Synthetic data only.** Prices are seeded constants, balances are demo
 > numbers, and nothing here touches a real asset, exchange, or wallet.
 > This is an engineering study project, not investment advice.
@@ -144,3 +148,7 @@ evidence it stays correct when the agent doesn't.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+Built by [Nardi Tech](https://narditech.com).
