@@ -1,6 +1,10 @@
 from decimal import Decimal
 
+import pytest
+
 from conftest import make_order, make_wallet, register
+
+from crypto_conversion_lab import app as app_module
 
 
 # --- auth -------------------------------------------------------------------
@@ -189,3 +193,51 @@ def test_cannot_close_wallet_with_pending_orders(client):
     client.post(f"/orders/{order['id']}/cancel", headers=headers)
     r = client.delete(f"/wallets/{btc['id']}", headers=headers)
     assert r.status_code == 200 and r.json()["closed"] is True
+
+
+# --- limits -------------------------------------------------------------------
+@pytest.mark.parametrize("ttl", [301, 1e9, -1, "NaN", "Infinity"])
+def test_quote_lifetime_is_bounded(client, ttl):
+    headers = register(client)
+    btc = make_wallet(client, headers, "BTC", deposit="1")
+    usdt = make_wallet(client, headers, "USDT")
+    r = client.post("/quotes", json={
+        "from_wallet_id": btc["id"], "to_wallet_id": usdt["id"],
+        "amount": "0.1", "ttl_seconds": ttl}, headers=headers)
+    assert r.status_code == 422
+    assert client.get("/orders", headers=headers).json() == []
+
+
+def test_quote_that_would_pay_nothing_is_refused(client):
+    headers = register(client)
+    btc = make_wallet(client, headers, "BTC", deposit="1")
+    usd = make_wallet(client, headers, "USD")
+    r = client.post("/quotes", json={
+        "from_wallet_id": btc["id"], "to_wallet_id": usd["id"],
+        "amount": "0.00000001"}, headers=headers)
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("body", [
+    {"slippage_tolerance_bps": "abc"}, {"slippage_tolerance_bps": 50.7},
+    {"slippage_tolerance_bps": True}, {"slippage_tolerance_bps": 1001}, {"label": {"a": 1}}])
+def test_patch_rejects_values_of_the_wrong_type(client, body):
+    headers = register(client)
+    wallet = make_wallet(client, headers, "BTC")
+    assert client.patch(f"/wallets/{wallet['id']}", json=body, headers=headers).status_code == 422
+    assert client.get(f"/wallets/{wallet['id']}", headers=headers).json() == wallet
+
+
+def test_oversized_deposit_is_refused(client):
+    headers = register(client)
+    wallet = make_wallet(client, headers, "BTC")
+    assert client.post(f"/wallets/{wallet['id']}/deposit", json={"amount": "1e30"},
+                       headers=headers).status_code == 422
+
+
+def test_login_hashes_the_password_for_an_unknown_email_too(client, monkeypatch):
+    checked = []
+    monkeypatch.setattr(app_module, "verify_password",
+                        lambda password, stored: checked.append(stored) or False)
+    r = client.post("/auth/login", json={"email": "nobody@example.com", "password": "nope-nope"})
+    assert r.status_code == 401 and len(checked) == 1

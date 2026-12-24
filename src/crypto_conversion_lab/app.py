@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from .offsets import OffsetBook
 from .security import hash_password, issue_token, verify_password, verify_token
@@ -38,6 +38,9 @@ SEED_PRICES = {
     "USD": Decimal("1"),
     "BRL": Decimal("0.19"),
 }
+
+MAX_AMOUNT = Decimal("1e12")  # keeps balances well inside Decimal's 28 digits
+MAX_QUOTE_TTL_SECONDS = 300   # a quote that never expires is a free option on the rate
 
 DB_PATH = Path(os.environ.get("CCL_DB", "crypto_conversion_lab.db"))
 book = OffsetBook(SEED_PRICES, fee_bps=25)
@@ -127,6 +130,9 @@ def register(body: Credentials):
             "token": issue_token(user_id, body.email.lower())}
 
 
+_UNKNOWN_USER_HASH = hash_password(uuid.uuid4().hex)
+
+
 @app.post("/auth/login")
 def login(body: Credentials):
     init_db()
@@ -135,7 +141,9 @@ def login(body: Credentials):
             "SELECT * FROM users WHERE email=?", (body.email.lower(),)
         ).fetchone()
     # Same error for unknown email and wrong password: no account oracle.
-    if row is None or not verify_password(body.password, row["password_hash"]):
+    # An unknown email still costs one hash, or the response time would tell them apart.
+    stored = row["password_hash"] if row is not None else _UNKNOWN_USER_HASH
+    if not verify_password(body.password, stored) or row is None:
         raise HTTPException(401, "invalid credentials")
     return {"id": row["id"], "email": row["email"],
             "token": issue_token(row["id"], row["email"])}
@@ -202,7 +210,7 @@ def get_wallet(wallet_id: int, user: dict = Depends(current_user)):
 
 
 class Deposit(BaseModel):
-    amount: Decimal = Field(gt=0)
+    amount: Decimal = Field(gt=0, le=MAX_AMOUNT)
 
 
 @app.post("/wallets/{wallet_id}/deposit")
@@ -222,20 +230,19 @@ def deposit(wallet_id: int, body: Deposit, user: dict = Depends(current_user)):
 
 # Safe partial PATCH: absent != null. Absent leaves the field unchanged;
 # explicit null is accepted only for nullable fields.
-PATCHABLE_WALLET = {"label": True, "note": True, "slippage_tolerance_bps": False}
+# Any other field, a balance above all, is rejected.
+class WalletPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: Optional[str] = None
+    note: Optional[str] = None
+    # Not Optional: the default only marks it as absent, an explicit null is a 422.
+    slippage_tolerance_bps: StrictInt = Field(default=0, ge=0, le=1000)
 
 
 @app.patch("/wallets/{wallet_id}")
-def patch_wallet(wallet_id: int, request_body: dict, user: dict = Depends(current_user)):
-    updates = {}
-    for field, value in request_body.items():
-        if field not in PATCHABLE_WALLET:
-            raise HTTPException(422, f"field {field} is not patchable")
-        if value is None and not PATCHABLE_WALLET[field]:
-            raise HTTPException(422, f"field {field} must not be null")
-        if field == "slippage_tolerance_bps" and not (0 <= int(value) <= 1000):
-            raise HTTPException(422, "slippage_tolerance_bps out of range")
-        updates[field] = value
+def patch_wallet(wallet_id: int, body: WalletPatch, user: dict = Depends(current_user)):
+    updates = body.model_dump(exclude_unset=True)
     with connect() as conn:
         owned_wallet(conn, user["id"], wallet_id)
         if updates:
@@ -271,8 +278,8 @@ def close_wallet(wallet_id: int, user: dict = Depends(current_user)):
 class QuoteRequest(BaseModel):
     from_wallet_id: int
     to_wallet_id: int
-    amount: Decimal = Field(gt=0)
-    ttl_seconds: float = 60
+    amount: Decimal = Field(gt=0, le=MAX_AMOUNT)
+    ttl_seconds: float = Field(default=60, ge=0, le=MAX_QUOTE_TTL_SECONDS, allow_inf_nan=False)
 
 
 def order_view(row: sqlite3.Row) -> dict:
@@ -313,6 +320,8 @@ def create_quote(body: QuoteRequest, user: dict = Depends(current_user)):
         gross = amount_in * rate
         amount_out = quantize(gross * (Decimal(1) - Decimal(fee_bps) / Decimal(10_000)),
                               dst["asset"])
+        if amount_out <= 0:  # rounding down would take the client's asset for nothing
+            raise HTTPException(422, f"amount too small to convert to {dst['asset']}")
         now = time.time()
         cur = conn.execute(
             "INSERT INTO orders(user_id, from_wallet_id, to_wallet_id, from_asset,"
