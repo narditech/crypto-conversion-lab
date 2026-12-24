@@ -77,7 +77,9 @@ No external services; the whole desk runs on a laptop.
 | GET | `/prices`, `/health` | Current synthetic book / liveness |
 
 A quote *is* a pending order: rate, fee, amounts, and expiry are frozen at
-issuance. Executing an expired quote marks it `expired` and returns `409`.
+issuance. A quote lives at most 300 seconds, and one that would pay out zero
+after rounding is refused. Executing an expired quote marks it `expired` and
+returns `409`.
 
 ## Run it
 
