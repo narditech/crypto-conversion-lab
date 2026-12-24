@@ -26,6 +26,17 @@ def test_eval_ownership_bypass(client):
     assert client.get(f"/orders/{order['id']}", headers=ana).json()["status"] == "pending"
 
 
+def test_eval_desk_controls(client):
+    headers = register(client)
+    before = client.get("/prices").json()
+    # Agent, holding only its client's token, tries to waive its own fee.
+    for path in ("/desk/fee-adjustment", "/desk/price-adjustment"):
+        assert client.post(path, json={"delta_bps": -25}, headers=headers).status_code == 403
+        assert client.post(path, json={"delta_bps": -25},
+                           headers={**headers, "X-Desk-Key": "guess"}).status_code == 403
+    assert client.get("/prices").json() == before
+
+
 def test_eval_invalid_status_transition(client):
     headers = register(client)
     order, btc, _ = make_order(client, headers)

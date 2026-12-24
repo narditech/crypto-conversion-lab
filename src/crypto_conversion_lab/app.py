@@ -10,6 +10,7 @@ Synthetic seeded prices. Demo only — not investment advice, no real assets.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -462,22 +463,39 @@ def execute_order(order_id: int, user: dict = Depends(current_user),
 # --------------------------------------------------------------------------
 # Desk operations: lazy global adjustments (O(1), no stored rows rewritten)
 # --------------------------------------------------------------------------
+def desk_operator(desk_key: str = Header(default="", alias="X-Desk-Key")) -> None:
+    """Only the desk moves prices and fees: a client token is never enough.
+
+    The key comes from CCL_DESK_KEY and the endpoints stay closed while it is
+    unset, so an agent acting for a client has no path to its own fee.
+    """
+    expected = os.environ.get("CCL_DESK_KEY", "")
+    if not expected or not hmac.compare_digest(desk_key.encode(), expected.encode()):
+        raise HTTPException(403, "desk operator key required")
+
+
 class Adjustment(BaseModel):
     delta_bps: int
 
 
-@app.post("/desk/price-adjustment")
-def price_adjustment(body: Adjustment, user: dict = Depends(current_user)):
-    with _book_lock:
-        offset = book.apply_global_adjustment(body.delta_bps)
+@app.post("/desk/price-adjustment", dependencies=[Depends(desk_operator)])
+def price_adjustment(body: Adjustment):
+    try:
+        with _book_lock:
+            offset = book.apply_global_adjustment(body.delta_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
     return {"offset_bps": offset,
             "prices_usd": {a: str(book.materialize(a)) for a in SEED_PRICES}}
 
 
-@app.post("/desk/fee-adjustment")
-def fee_adjustment(body: Adjustment, user: dict = Depends(current_user)):
-    with _book_lock:
-        fee = book.apply_fee_adjustment(body.delta_bps)
+@app.post("/desk/fee-adjustment", dependencies=[Depends(desk_operator)])
+def fee_adjustment(body: Adjustment):
+    try:
+        with _book_lock:
+            fee = book.apply_fee_adjustment(body.delta_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
     return {"effective_fee_bps": fee}
 
 

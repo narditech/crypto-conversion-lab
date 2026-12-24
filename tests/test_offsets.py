@@ -1,7 +1,9 @@
 import time
 from decimal import Decimal
 
-from conftest import make_order, register
+import pytest
+
+from conftest import DESK, make_order, register
 from crypto_conversion_lab.offsets import OffsetBook
 
 PRICES = {"BTC": Decimal("97000"), "ETH": Decimal("3400"), "USDT": Decimal("1")}
@@ -42,7 +44,7 @@ def test_offset_never_rewrites_issued_quotes(client):
     headers = register(client)
     issued, _, _ = make_order(client, headers, amount="0.5")
     # Desk widens fees globally *after* the quote was issued.
-    r = client.post("/desk/fee-adjustment", json={"delta_bps": 75}, headers=headers)
+    r = client.post("/desk/fee-adjustment", json={"delta_bps": 75}, headers=DESK)
     assert r.json()["effective_fee_bps"] == 100
     # The stored quote is untouched history...
     stored = client.get(f"/orders/{issued['id']}", headers=headers).json()
@@ -55,8 +57,22 @@ def test_offset_never_rewrites_issued_quotes(client):
 
 
 def test_price_adjustment_endpoint_shifts_whole_book(client):
-    headers = register(client)
-    r = client.post("/desk/price-adjustment", json={"delta_bps": 100}, headers=headers)
+    r = client.post("/desk/price-adjustment", json={"delta_bps": 100}, headers=DESK)
     prices = r.json()["prices_usd"]
     assert Decimal(prices["BTC"]) == Decimal("97000") * Decimal("1.01")
     assert Decimal(prices["ETH"]) == Decimal("3400") * Decimal("1.01")
+
+
+@pytest.mark.parametrize("path", ["/desk/price-adjustment", "/desk/fee-adjustment"])
+def test_desk_endpoints_are_closed_when_no_key_is_configured(client, monkeypatch, path):
+    monkeypatch.delenv("CCL_DESK_KEY")
+    assert client.post(path, json={"delta_bps": 1}, headers={"X-Desk-Key": ""}).status_code == 403
+    assert client.post(path, json={"delta_bps": 1}, headers=DESK).status_code == 403
+
+
+@pytest.mark.parametrize("path, delta", [("/desk/price-adjustment", -10_000),
+                                         ("/desk/fee-adjustment", 9_975)])
+def test_adjustments_that_break_quotes_are_refused(client, path, delta):
+    before = client.get("/prices").json()
+    assert client.post(path, json={"delta_bps": delta}, headers=DESK).status_code == 422
+    assert client.get("/prices").json() == before

@@ -2,6 +2,7 @@ import os
 import tempfile
 
 os.environ["CCL_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["CCL_DESK_KEY"] = "test-desk-key"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,6 +24,9 @@ def client():
     app_module.init_db()
     with TestClient(app_module.app) as c:
         yield c
+
+
+DESK = {"X-Desk-Key": "test-desk-key"}
 
 
 def register(client, email="ana@example.com", password="correct horse battery"):

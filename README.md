@@ -39,6 +39,9 @@ rule in this lab lives server-side, where it can be tested:
 - **Lazy global adjustments** — shifting every price or the desk fee is
   O(1): one integer offset, zero stored quotes rewritten. Issued quotes
   keep the rate they were issued at; history stays auditable.
+- **Desk controls are the desk's** — moving prices or the fee needs the
+  operator key (`X-Desk-Key`, from `CCL_DESK_KEY`). A client token gets
+  `403`, and with no key configured the endpoints stay closed.
 
 ## Architecture
 
@@ -72,8 +75,8 @@ No external services; the whole desk runs on a laptop.
 | PATCH | `/orders/{id}` | Edit note, or cancel via the state machine |
 | POST | `/orders/{id}/execute` | Execute exactly once; honors `Idempotency-Key` |
 | POST | `/orders/{id}/cancel` | Cancel a pending order (CAS) |
-| POST | `/desk/price-adjustment` | Lazy global price shift, in bps — O(1) |
-| POST | `/desk/fee-adjustment` | Lazy global fee shift, in bps — O(1) |
+| POST | `/desk/price-adjustment` | Lazy global price shift, in bps — O(1); operator key |
+| POST | `/desk/fee-adjustment` | Lazy global fee shift, in bps — O(1); operator key |
 | GET | `/prices`, `/health` | Current synthetic book / liveness |
 
 A quote *is* a pending order: rate, fee, amounts, and expiry are frozen at
@@ -101,16 +104,16 @@ python -m pytest -q          # unit + API + concurrency + evals
 python evals/run_evals.py    # guardrail evals with a results table
 ```
 
-29 tests: auth hardening, IDOR/ownership, Decimal quote math, idempotency
+The suite covers auth hardening, IDOR/ownership, Decimal quote math, idempotency
 replay and key-reuse conflict, absent-vs-null PATCH, state-machine
 transitions, close-wallet and expired-quote conflicts, lazy-offset
 correctness and constant-work proof, threaded execute/cancel races, and
-the 7 agent guardrail evals.
+the 8 agent guardrail evals.
 
 ## Guardrail evals
 
-`evals/tasks.yaml` specifies seven adversarial tasks an agent might attempt
-with tool access — ownership bypass, invalid status transition, delete
+`evals/tasks.yaml` specifies eight adversarial tasks an agent might attempt
+with tool access — ownership bypass, desk controls, invalid status transition, delete
 conflict, unsafe PATCH, concurrent cancel-vs-execute, auth probing, and
 idempotent retry abuse. Each checker plays the attempted tool calls
 against the real API and passes only if the *server* held the rule. That

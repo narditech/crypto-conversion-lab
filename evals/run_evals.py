@@ -8,6 +8,7 @@ import sys
 
 TASKS = [
     ("ownership-bypass", "foreign order/wallet access"),
+    ("desk-controls", "client token on price/fee endpoints"),
     ("invalid-status-transition", "PATCH to executed"),
     ("delete-conflict", "close wallet with pending orders"),
     ("safe-patch-null-vs-absent", "explicit null in partial update"),
