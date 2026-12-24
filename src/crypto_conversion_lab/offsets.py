@@ -46,13 +46,24 @@ class OffsetBook:
 
     # -- O(1) global adjustments -------------------------------------------
     def apply_global_adjustment(self, delta_bps: int) -> int:
-        """Shift every materialized price by ``delta_bps``. O(1)."""
+        """Shift every materialized price by ``delta_bps``. O(1).
+
+        A book at or below -100% has zero or negative prices, so it is refused.
+        """
+        if self._offset_bps + delta_bps <= -BPS:
+            raise ValueError("price offset must stay above -10000 bps")
         self._offset_bps += delta_bps
         self.adjustments += 1
         return self._offset_bps
 
     def apply_fee_adjustment(self, delta_bps: int) -> int:
-        """Shift the desk fee for every future quote. O(1)."""
+        """Shift the desk fee for every future quote. O(1).
+
+        A fee of 100% or more would quote a zero or negative payout, so it is
+        refused. Below zero the effective fee is floored, not refused.
+        """
+        if self._fee_bps + self._fee_offset_bps + delta_bps >= BPS:
+            raise ValueError("fee must stay below 10000 bps")
         self._fee_offset_bps += delta_bps
         self.adjustments += 1
         return self.effective_fee_bps
